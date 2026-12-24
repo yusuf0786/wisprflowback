@@ -1,20 +1,26 @@
 package com.wisprflowback.app.ui.overlay
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -35,13 +41,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,10 +66,26 @@ import com.wisprflowback.app.ui.theme.CrimsonError
 import com.wisprflowback.app.ui.theme.EmeraldSuccess
 import com.wisprflowback.app.ui.theme.IndigoLight
 import com.wisprflowback.app.ui.theme.IndigoPrimary
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val OverlayDarkSurface = Color(0xF0151826)
 private val OverlayBorder = Color(0x557C7DFF)
 
+/** Emphasized easing curve matching Android PathInterpolator(0.2f, 0f, 0f, 1f). */
+private val EmphasizedEasing = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+private const val EXPAND_DURATION_MS = 220
+private const val COLLAPSE_DURATION_MS = 160
+private const val STAGGER_DELAY_MS = 25L
+
+/**
+ * Floating overlay UI optimized for zero-jitter rendering:
+ * - Animates GPU-composited properties only (`scaleX`, `scaleY`, `alpha`, `translationY`)
+ * - Never calls `animateContentSize()` or forces WindowManager relayouts mid-animation
+ * - Enables a temporary hardware layer on the host View strictly during transitions
+ * - Staggers Mic and Speaker button entrances by 25ms with emphasized easing
+ * - Tap Speaker reads visible chat content; long-press Speaker reads the full thread
+ */
 @Composable
 fun OverlayBubbleContent(
     state: OverlayUiState,
@@ -68,6 +95,8 @@ fun OverlayBubbleContent(
     onStopDictation: () -> Unit,
     onCancelDictation: () -> Unit,
     onStartReadAloud: () -> Unit,
+    onStartReadFullThread: () -> Unit,
+    onAnimatingChanged: (Boolean) -> Unit,
     onToggleTtsPause: () -> Unit,
     onSkipTtsNext: () -> Unit,
     onCycleTtsSpeed: () -> Unit,
@@ -78,16 +107,17 @@ fun OverlayBubbleContent(
 ) {
     Column(
         horizontalAlignment = Alignment.End,
-        modifier = Modifier
-            .animateContentSize()
-            .padding(4.dp)
+        modifier = Modifier.padding(4.dp)
     ) {
-        // Optional partial transcript or status chip above the bubble
+        val statusVisible = (state.mode == OverlayMode.LISTENING && state.partialTranscript.isNotBlank()) ||
+            !state.statusMessage.isNullOrBlank()
+
         AnimatedVisibility(
-            visible = state.mode == OverlayMode.LISTENING && state.partialTranscript.isNotBlank() ||
-                !state.statusMessage.isNullOrBlank(),
-            enter = fadeIn(),
-            exit = fadeOut()
+            visible = statusVisible,
+            enter = fadeIn(tween(180, easing = EmphasizedEasing)) +
+                scaleIn(initialScale = 0.92f, animationSpec = tween(180, easing = EmphasizedEasing)),
+            exit = fadeOut(tween(140, easing = EmphasizedEasing)) +
+                scaleOut(targetScale = 0.94f, animationSpec = tween(140, easing = EmphasizedEasing))
         ) {
             val message = when {
                 state.mode == OverlayMode.LISTENING && state.partialTranscript.isNotBlank() ->
@@ -128,44 +158,61 @@ fun OverlayBubbleContent(
             }
         }
 
-        // Main floating control surface
-        when (state.mode) {
-            OverlayMode.IDLE -> {
-                DraggableMainBubble(
+        AnimatedContent(
+            targetState = state.mode,
+            transitionSpec = {
+                val expanding = targetState == OverlayMode.EXPANDED ||
+                    targetState == OverlayMode.LISTENING ||
+                    targetState == OverlayMode.SPEAKING
+                val duration = if (expanding) EXPAND_DURATION_MS else COLLAPSE_DURATION_MS
+                val enter = fadeIn(tween(duration, easing = EmphasizedEasing)) +
+                    scaleIn(initialScale = 0.88f, animationSpec = tween(duration, easing = EmphasizedEasing))
+                val exit = fadeOut(tween(COLLAPSE_DURATION_MS, easing = EmphasizedEasing)) +
+                    scaleOut(targetScale = 0.90f, animationSpec = tween(COLLAPSE_DURATION_MS, easing = EmphasizedEasing))
+                enter togetherWith exit
+            },
+            label = "overlayMode"
+        ) { mode ->
+            val transitionRunning = transition.currentState != transition.targetState
+            LaunchedEffect(transitionRunning) {
+                onAnimatingChanged(transitionRunning)
+            }
+            DisposableEffect(Unit) {
+                onDispose { onAnimatingChanged(false) }
+            }
+
+            when (mode) {
+                OverlayMode.IDLE -> DraggableMainBubble(
                     size = bubbleSize,
                     isOffline = state.isOfflineMode,
                     onTap = onBubbleTap,
                     onDragDelta = onDragDelta,
                     onDragEnd = onDragEnd
                 )
-            }
 
-            OverlayMode.EXPANDED -> {
-                ExpandedActionPill(
+                OverlayMode.EXPANDED -> ExpandedActionPill(
                     isOffline = state.isOfflineMode,
                     onDictate = onStartDictation,
                     onReadAloud = onStartReadAloud,
+                    onReadFullThread = onStartReadFullThread,
                     onClose = onCollapse,
                     onDragDelta = onDragDelta,
-                    onDragEnd = onDragEnd
+                    onDragEnd = onDragEnd,
+                    onAnimatingChanged = onAnimatingChanged
                 )
-            }
 
-            OverlayMode.LISTENING -> {
-                ListeningPill(
+                OverlayMode.LISTENING -> ListeningPill(
                     rmsLevel = state.rmsLevel,
                     isOffline = state.isOfflineMode,
                     onStop = onStopDictation,
                     onCancel = onCancelDictation
                 )
-            }
 
-            OverlayMode.PROCESSING -> {
-                ProcessingPill()
-            }
+                OverlayMode.PROCESSING -> ProcessingPill(
+                    label = state.statusMessage ?: "Cleaning up…"
+                )
 
-            OverlayMode.SPEAKING -> {
-                TtsPlaybackBar(
+                OverlayMode.SPEAKING -> TtsPlaybackBar(
                     isPaused = state.tts.isPaused,
                     speed = state.tts.speed,
                     currentIndex = state.tts.currentIndex,
@@ -176,10 +223,8 @@ fun OverlayBubbleContent(
                     onCycleSpeed = onCycleTtsSpeed,
                     onStop = onStopTts
                 )
-            }
 
-            OverlayMode.ERROR -> {
-                DraggableMainBubble(
+                OverlayMode.ERROR -> DraggableMainBubble(
                     size = bubbleSize,
                     isOffline = state.isOfflineMode,
                     isError = true,
@@ -246,15 +291,39 @@ private fun DraggableMainBubble(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ExpandedActionPill(
     isOffline: Boolean,
     onDictate: () -> Unit,
     onReadAloud: () -> Unit,
+    onReadFullThread: () -> Unit,
     onClose: () -> Unit,
     onDragDelta: (Float, Float) -> Unit,
-    onDragEnd: () -> Unit
+    onDragEnd: () -> Unit,
+    onAnimatingChanged: (Boolean) -> Unit
 ) {
+    val offsetPx = with(LocalDensity.current) { 10.dp.toPx() }
+    val micProgress = remember { Animatable(0f) }
+    val speakerProgress = remember { Animatable(0f) }
+
+    // Staggered GPU-only entrance (Mic first, Speaker +25ms) with emphasized easing.
+    LaunchedEffect(Unit) {
+        onAnimatingChanged(true)
+        try {
+            val spec = tween<Float>(durationMillis = EXPAND_DURATION_MS, easing = EmphasizedEasing)
+            val micJob = launch { micProgress.animateTo(1f, spec) }
+            val speakerJob = launch {
+                delay(STAGGER_DELAY_MS)
+                speakerProgress.animateTo(1f, spec)
+            }
+            micJob.join()
+            speakerJob.join()
+        } finally {
+            onAnimatingChanged(false)
+        }
+    }
+
     Surface(
         color = OverlayDarkSurface,
         shape = RoundedCornerShape(32.dp),
@@ -280,6 +349,14 @@ private fun ExpandedActionPill(
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .graphicsLayer {
+                        val p = micProgress.value
+                        val scale = 0.72f + (0.28f * p)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = p
+                        translationY = (1f - p) * offsetPx
+                    }
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(IndigoPrimary, IndigoLight)))
                     .clickable(onClick = onDictate),
@@ -293,18 +370,29 @@ private fun ExpandedActionPill(
                 )
             }
 
-            // Speaker button -> Text-to-Speech
+            // Speaker button -> Tap: read visible messages; Long-press: read full thread
             Box(
                 modifier = Modifier
                     .size(44.dp)
+                    .graphicsLayer {
+                        val p = speakerProgress.value
+                        val scale = 0.72f + (0.28f * p)
+                        scaleX = scale
+                        scaleY = scale
+                        alpha = p
+                        translationY = (1f - p) * offsetPx
+                    }
                     .clip(CircleShape)
                     .background(Brush.linearGradient(listOf(CoralAccent, Color(0xFFFF9A76))))
-                    .clickable(onClick = onReadAloud),
+                    .combinedClickable(
+                        onClick = onReadAloud,
+                        onLongClick = onReadFullThread
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                    contentDescription = "Read screen aloud",
+                    contentDescription = "Tap to read visible chat, hold for full thread",
                     tint = Color.White,
                     modifier = Modifier.size(22.dp)
                 )
@@ -358,7 +446,6 @@ private fun ListeningPill(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
         ) {
-            // Cancel (or swipe away) button
             Box(
                 modifier = Modifier
                     .size(34.dp)
@@ -393,7 +480,6 @@ private fun ListeningPill(
                 )
             }
 
-            // Stop & insert button
             Box(
                 modifier = Modifier
                     .size(38.dp)
@@ -414,7 +500,7 @@ private fun ListeningPill(
 }
 
 @Composable
-private fun ProcessingPill() {
+private fun ProcessingPill(label: String) {
     Surface(
         color = OverlayDarkSurface,
         shape = RoundedCornerShape(28.dp),
@@ -434,7 +520,7 @@ private fun ProcessingPill() {
                 maxHeight = 16.dp
             )
             Text(
-                text = "Cleaning up…",
+                text = label,
                 color = Color.White,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
@@ -466,7 +552,6 @@ private fun TtsPlaybackBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
         ) {
-            // Pause/Resume
             Box(
                 modifier = Modifier
                     .size(36.dp)
@@ -483,7 +568,6 @@ private fun TtsPlaybackBar(
                 )
             }
 
-            // Skip next segment
             Box(
                 modifier = Modifier
                     .size(32.dp)
@@ -500,7 +584,6 @@ private fun TtsPlaybackBar(
                 )
             }
 
-            // Speed toggle pill (0.75x - 2.0x)
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
@@ -532,7 +615,6 @@ private fun TtsPlaybackBar(
 
             Spacer(modifier = Modifier.width(2.dp))
 
-            // Stop playback
             Box(
                 modifier = Modifier
                     .size(32.dp)

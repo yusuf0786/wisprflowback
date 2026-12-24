@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Bundle
 import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,7 @@ class OverlayWindowManager(
         fun onStopDictation()
         fun onCancelDictation()
         fun onStartReadAloud()
+        fun onStartReadFullThread()
         fun onToggleTtsPause()
         fun onSkipTtsNext()
         fun onCycleTtsSpeed()
@@ -65,6 +67,7 @@ class OverlayWindowManager(
     private var composeView: ComposeView? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var isAttached = false
+    private var isAnimating = false
 
     private var uiState by mutableStateOf(OverlayUiState())
     private var bubbleSize by mutableStateOf(OverlaySize.NORMAL)
@@ -130,6 +133,8 @@ class OverlayWindowManager(
                         onStopDictation = callbacks::onStopDictation,
                         onCancelDictation = callbacks::onCancelDictation,
                         onStartReadAloud = callbacks::onStartReadAloud,
+                        onStartReadFullThread = callbacks::onStartReadFullThread,
+                        onAnimatingChanged = { animating -> setAnimationHardwareLayer(animating) },
                         onToggleTtsPause = callbacks::onToggleTtsPause,
                         onSkipTtsNext = callbacks::onSkipTtsNext,
                         onCycleTtsSpeed = callbacks::onCycleTtsSpeed,
@@ -194,7 +199,18 @@ class OverlayWindowManager(
         }
     }
 
+    private fun setAnimationHardwareLayer(animating: Boolean) {
+        if (isAnimating == animating) return
+        isAnimating = animating
+        composeView?.setLayerType(
+            if (animating) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE,
+            null
+        )
+    }
+
     private fun repositionSafely(focus: FocusSnapshot) {
+        // Never trigger WindowManager relayout mid-animation (avoids frame drops/jitter).
+        if (isAnimating) return
         val view = composeView ?: return
         val params = layoutParams ?: return
         val (_, screenH) = screenSize()

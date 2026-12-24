@@ -13,6 +13,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import com.wisprflowback.app.di.appContainer
 import com.wisprflowback.app.service.stt.TextInjector
+import com.wisprflowback.app.service.tts.ReadScope
 import com.wisprflowback.app.service.tts.ScreenTextExtractor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -232,7 +233,7 @@ class WisprAccessibilityService : AccessibilityService() {
         return TextInjector.injectIntoNode(this, focused, text)
     }
 
-    fun extractForegroundScreenText(): String {
+    fun extractForegroundScreenText(scope: ReadScope = ReadScope.VISIBLE_ONLY): String {
         val interactiveWindows = runCatching { windows.orEmpty() }.getOrDefault(emptyList())
         val appWindow = interactiveWindows.firstOrNull {
             it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused)
@@ -240,7 +241,15 @@ class WisprAccessibilityService : AccessibilityService() {
             it.type == AccessibilityWindowInfo.TYPE_APPLICATION
         }
         val root = appWindow?.root ?: runCatching { rootInActiveWindow }.getOrNull()
-        return ScreenTextExtractor.extractReadableText(root)
+        val dm = resources.displayMetrics
+        val keyboardTopPx = OverlayControllerState.focus.value.keyboardTopPx
+        return ScreenTextExtractor.extractReadableText(
+            root = root,
+            scope = scope,
+            screenWidth = dm.widthPixels,
+            screenHeight = dm.heightPixels,
+            keyboardTopPx = keyboardTopPx
+        )
     }
 
     private fun isSystemUiOrImePackage(pkg: String): Boolean {

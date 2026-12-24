@@ -27,6 +27,7 @@ import com.wisprflowback.app.service.stt.SttEngine
 import com.wisprflowback.app.service.stt.SttEvent
 import com.wisprflowback.app.service.tts.AndroidTtsEngine
 import com.wisprflowback.app.service.tts.CloudTtsProvider
+import com.wisprflowback.app.service.tts.ReadScope
 import com.wisprflowback.app.service.tts.UnconfiguredCloudTtsProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Persistent foreground service coordinating:
@@ -221,26 +223,11 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     }
 
     override fun onStartDictation() {
-        if (!PermissionHelper.hasMicrophonePermission(this)) {
-            showTemporaryStatus("Mic permission revoked — open app to re-enable", OverlayMode.ERROR)
-            return
-        }
-
-        ttsEngine.stop()
-        Haptics.start(this, currentPrefs.hapticsEnabled)
-
-        val useOffline = currentPrefs.offlineModeOnly || !isOnline
+        val prefsSnapshot = currentPrefs
+        val useOffline = prefsSnapshot.offlineModeOnly || !isOnline
         val engine = if (useOffline) offlineSttEngine else onlineSttEngine
-        activeSttEngine = engine
 
-        if (!engine.isAvailable()) {
-            showTemporaryStatus("Speech recognition service unavailable", OverlayMode.ERROR)
-            return
-        }
-
-        val langOption = SupportedLanguages.fromCode(currentPrefs.dictationLanguageCode)
-        val allowCodeSwitch = currentPrefs.preferHinglishHandling || langOption.supportsCodeSwitching
-
+        Haptics.start(this, prefsSnapshot.hapticsEnabled)
         OverlayControllerState.updateOverlayUi {
             it.copy(
                 mode = OverlayMode.LISTENING,
@@ -251,12 +238,35 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
             )
         }
 
-        engine.startListening(
-            languageTag = langOption.speechRecognizerTag,
-            preferOffline = useOffline,
-            allowCodeSwitching = allowCodeSwitch
-        ) { event ->
-            handleSttEvent(event)
+        // Run permission/availability binder checks off the main thread so the
+        // tap-to-listening animation renders unimpeded.
+        scope.launch {
+            val (hasMic, isAvailable) = withContext(Dispatchers.Default) {
+                PermissionHelper.hasMicrophonePermission(this@OverlayForegroundService) to
+                    engine.isAvailable()
+            }
+            if (!hasMic) {
+                showTemporaryStatus("Mic permission revoked — open app to re-enable", OverlayMode.ERROR)
+                return@launch
+            }
+            if (!isAvailable) {
+                showTemporaryStatus("Speech recognition service unavailable", OverlayMode.ERROR)
+                return@launch
+            }
+
+            ttsEngine.stop()
+            activeSttEngine = engine
+
+            val langOption = SupportedLanguages.fromCode(prefsSnapshot.dictationLanguageCode)
+            val allowCodeSwitch = prefsSnapshot.preferHinglishHandling || langOption.supportsCodeSwitching
+
+            engine.startListening(
+                languageTag = langOption.speechRecognizerTag,
+                preferOffline = useOffline,
+                allowCodeSwitching = allowCodeSwitch
+            ) { event ->
+                handleSttEvent(event)
+            }
         }
     }
 
@@ -349,37 +359,63 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     }
 
     override fun onStartReadAloud() {
+        startReadAloud(scopeMode = ReadScope.VISIBLE_ONLY)
+    }
+
+    override fun onStartReadFullThread() {
+        startReadAloud(scopeMode = ReadScope.FULL_THREAD)
+    }
+
+    private fun startReadAloud(scopeMode: ReadScope) {
         val accessibility = WisprAccessibilityService.instance
         if (accessibility == null) {
             showTemporaryStatus("Accessibility service disconnected", OverlayMode.ERROR)
             return
         }
 
-        val screenText = accessibility.extractForegroundScreenText()
-        if (screenText.isBlank()) {
-            showTemporaryStatus("No readable text found on screen", OverlayMode.ERROR)
-            return
+        Haptics.start(this, currentPrefs.hapticsEnabled)
+        val statusLabel = if (scopeMode == ReadScope.FULL_THREAD) "Reading full thread…" else "Reading screen…"
+        OverlayControllerState.updateOverlayUi {
+            it.copy(mode = OverlayMode.PROCESSING, statusMessage = statusLabel)
         }
 
-        Haptics.start(this, currentPrefs.hapticsEnabled)
-
-        val segments = ScriptLanguageDetector.segmentForTts(
-            text = screenText,
-            preferredLocaleTag = currentPrefs.ttsLanguageCode,
-            autoDetect = currentPrefs.autoDetectLanguage
-        )
-
-        val cloudRequested = currentPrefs.useCloudTts &&
-            !currentPrefs.offlineModeOnly &&
-            isOnline &&
-            cloudTtsProvider.isConfigured()
-
-        val usingOfflineFallback = !cloudRequested
-        val detectedLang = ScriptLanguageDetector.recommendedLanguageCode(screenText)
+        val prefsSnapshot = currentPrefs
+        val onlineSnapshot = isOnline
         val targetPkg = OverlayControllerState.focus.value.activePackageName
 
-        if (currentPrefs.historyEnabled) {
-            scope.launch {
+        // Run Accessibility tree traversal and language segmentation off the main thread
+        // so tap/collapse animations never drop frames.
+        scope.launch {
+            val extracted = withContext(Dispatchers.Default) {
+                val screenText = accessibility.extractForegroundScreenText(scopeMode)
+                if (screenText.isBlank()) {
+                    null
+                } else {
+                    val segments = ScriptLanguageDetector.segmentForTts(
+                        text = screenText,
+                        preferredLocaleTag = prefsSnapshot.ttsLanguageCode,
+                        autoDetect = prefsSnapshot.autoDetectLanguage
+                    )
+                    val detectedLang = ScriptLanguageDetector.recommendedLanguageCode(screenText)
+                    Triple(screenText, segments, detectedLang)
+                }
+            }
+
+            if (extracted == null || extracted.second.isEmpty()) {
+                showTemporaryStatus("No readable chat messages found", OverlayMode.ERROR)
+                return@launch
+            }
+
+            val (screenText, segments, detectedLang) = extracted
+
+            val cloudRequested = prefsSnapshot.useCloudTts &&
+                !prefsSnapshot.offlineModeOnly &&
+                onlineSnapshot &&
+                cloudTtsProvider.isConfigured()
+
+            val usingOfflineFallback = !cloudRequested
+
+            if (prefsSnapshot.historyEnabled) {
                 app.historyRepository.recordReadAloud(
                     text = screenText,
                     languageCode = detectedLang,
@@ -387,36 +423,40 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
                     isOffline = usingOfflineFallback
                 )
             }
+
+            app.analyticsTracker.logEvent(
+                "tts_started",
+                mapOf(
+                    "segments" to segments.size.toString(),
+                    "offline" to usingOfflineFallback.toString(),
+                    "scope" to scopeMode.name
+                )
+            )
+
+            ttsEngine.speak(
+                segments = segments,
+                speed = prefsSnapshot.ttsSpeed,
+                englishVoiceName = prefsSnapshot.englishTtsVoiceName,
+                hindiVoiceName = prefsSnapshot.hindiTtsVoiceName,
+                onProgress = { snapshot ->
+                    OverlayControllerState.updateOverlayUi {
+                        it.copy(
+                            mode = OverlayMode.SPEAKING,
+                            statusMessage = null,
+                            tts = snapshot.copy(isUsingOfflineFallback = usingOfflineFallback)
+                        )
+                    }
+                },
+                onCompleted = {
+                    OverlayControllerState.updateOverlayUi {
+                        it.copy(mode = OverlayMode.IDLE, statusMessage = null, tts = TtsPlaybackSnapshot())
+                    }
+                },
+                onError = { message ->
+                    showTemporaryStatus(message, OverlayMode.ERROR)
+                }
+            )
         }
-
-        app.analyticsTracker.logEvent(
-            "tts_started",
-            mapOf("segments" to segments.size.toString(), "offline" to usingOfflineFallback.toString())
-        )
-
-        ttsEngine.speak(
-            segments = segments,
-            speed = currentPrefs.ttsSpeed,
-            englishVoiceName = currentPrefs.englishTtsVoiceName,
-            hindiVoiceName = currentPrefs.hindiTtsVoiceName,
-            onProgress = { snapshot ->
-                OverlayControllerState.updateOverlayUi {
-                    it.copy(
-                        mode = OverlayMode.SPEAKING,
-                        statusMessage = null,
-                        tts = snapshot.copy(isUsingOfflineFallback = usingOfflineFallback)
-                    )
-                }
-            },
-            onCompleted = {
-                OverlayControllerState.updateOverlayUi {
-                    it.copy(mode = OverlayMode.IDLE, statusMessage = null, tts = TtsPlaybackSnapshot())
-                }
-            },
-            onError = { message ->
-                showTemporaryStatus(message, OverlayMode.ERROR)
-            }
-        )
     }
 
     override fun onToggleTtsPause() {

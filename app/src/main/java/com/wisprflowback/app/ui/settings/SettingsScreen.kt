@@ -39,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wisprflowback.app.core.model.OverlaySize
 import com.wisprflowback.app.core.model.SupportedLanguages
 import com.wisprflowback.app.core.model.ThemeMode
@@ -63,15 +62,14 @@ import com.wisprflowback.app.ui.theme.EmeraldSuccess
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onOpenExcludedApps: () -> Unit,
     onOpenVoices: () -> Unit,
     onOpenAccountData: () -> Unit,
-    onOpenPrivacyInfo: () -> Unit,
-    onOpenAuth: () -> Unit,
-    viewModel: SettingsViewModel = viewModel()
+    onOpenPrivacyInfo: () -> Unit
 ) {
-    val prefs by viewModel.preferences.collectAsState()
+    val prefs by viewModel.preferences.collectAsStateWithLifecycle()
     var showDictationLangDialog by remember { mutableStateOf(false) }
     var showTtsLangDialog by remember { mutableStateOf(false) }
     var showLlmDialog by remember { mutableStateOf(false) }

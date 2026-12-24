@@ -166,18 +166,17 @@ class OverlayWindowManager(
         val marginPx = (14 * density).roundToInt()
         val bubblePx = (bubbleSize.dp * density).roundToInt()
 
-        // Gravity TOP | START lets us compute deterministic coordinates across devices.
-        val defaultX = (screenW - bubblePx - marginPx).coerceAtLeast(marginPx)
-        val keyboardTop = if (focus.keyboardTopPx > 0) focus.keyboardTopPx else (screenH * 0.62f).roundToInt()
-        val defaultY = (keyboardTop - bubblePx - marginPx).coerceIn(marginPx * 3, screenH - bubblePx - marginPx)
-
-        val initialX = if (savedX >= 0) savedX.coerceIn(0, (screenW - bubblePx).coerceAtLeast(0)) else defaultX
-        val initialY = avoidFieldAndKeyboard(
-            desiredY = if (savedY >= 0) savedY else defaultY,
-            focus = focus,
+        val initial = OverlayPositionCalculator.computeInitialPosition(
+            screenWidth = screenW,
+            screenHeight = screenH,
             bubblePx = bubblePx,
-            screenH = screenH,
-            marginPx = marginPx
+            marginPx = marginPx,
+            savedX = savedX,
+            savedY = savedY,
+            keyboardTopPx = focus.keyboardTopPx,
+            focusedField = focus.focusedFieldBounds?.let {
+                OverlayPositionCalculator.Bounds(it.top, it.bottom)
+            }
         )
 
         return WindowManager.LayoutParams(
@@ -190,8 +189,8 @@ class OverlayWindowManager(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = initialX
-            y = initialY
+            x = initial.x
+            y = initial.y
         }
     }
 
@@ -203,43 +202,20 @@ class OverlayWindowManager(
         val marginPx = (14 * density).roundToInt()
         val bubblePx = (bubbleSize.dp * density).roundToInt()
 
-        val safeY = avoidFieldAndKeyboard(
+        val safeY = OverlayPositionCalculator.resolveSafeY(
             desiredY = if (savedY >= 0) savedY else params.y,
-            focus = focus,
+            screenHeight = screenH,
             bubblePx = bubblePx,
-            screenH = screenH,
-            marginPx = marginPx
+            marginPx = marginPx,
+            keyboardTopPx = focus.keyboardTopPx,
+            focusedField = focus.focusedFieldBounds?.let {
+                OverlayPositionCalculator.Bounds(it.top, it.bottom)
+            }
         )
         if (safeY != params.y) {
             params.y = safeY
             runCatching { windowManager.updateViewLayout(view, params) }
         }
-    }
-
-    private fun avoidFieldAndKeyboard(
-        desiredY: Int,
-        focus: FocusSnapshot,
-        bubblePx: Int,
-        screenH: Int,
-        marginPx: Int
-    ): Int {
-        val minY = (marginPx * 3)
-        val keyboardTop = if (focus.keyboardTopPx > 0) focus.keyboardTopPx else (screenH * 0.62f).roundToInt()
-        val maxAboveKeyboard = (keyboardTop - bubblePx - marginPx).coerceAtLeast(minY)
-        var y = desiredY.coerceIn(minY, maxAboveKeyboard)
-
-        val field = focus.focusedFieldBounds
-        if (field != null && field.height() > 0) {
-            val bubbleBottom = y + bubblePx
-            val overlapsField = bubbleBottom > field.top && y < field.bottom
-            if (overlapsField) {
-                val aboveField = field.top - bubblePx - marginPx
-                if (aboveField >= minY) {
-                    y = aboveField
-                }
-            }
-        }
-        return y.coerceIn(minY, maxAboveKeyboard)
     }
 
     private fun handleDrag(dx: Float, dy: Float) {
@@ -249,8 +225,17 @@ class OverlayWindowManager(
         val density = context.resources.displayMetrics.density
         val bubblePx = (bubbleSize.dp * density).roundToInt()
 
-        params.x = (params.x + dx.roundToInt()).coerceIn(0, (screenW - bubblePx).coerceAtLeast(0))
-        params.y = (params.y + dy.roundToInt()).coerceIn(0, (screenH - bubblePx).coerceAtLeast(0))
+        val next = OverlayPositionCalculator.clampDrag(
+            currentX = params.x,
+            currentY = params.y,
+            dx = dx,
+            dy = dy,
+            screenWidth = screenW,
+            screenHeight = screenH,
+            bubblePx = bubblePx
+        )
+        params.x = next.x
+        params.y = next.y
         runCatching { windowManager.updateViewLayout(view, params) }
     }
 

@@ -1,11 +1,13 @@
 package com.wisprflowback.app.data.firebase
 
 import android.content.Context
+import com.google.firebase.auth.AuthResult
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.tasks.await
 
 data class AuthAccount(
@@ -34,80 +36,37 @@ class AuthRepository(private val context: Context) {
     )
     val state: StateFlow<AuthState> = _state.asStateFlow()
 
-    private var authListenerRegistered = false
-
     init {
         if (configured) {
             runCatching {
                 FirebaseAuth.getInstance().addAuthStateListener { auth ->
-                    _state.value = _state.value.copy(
-                        firebaseConfigured = true,
-                        account = auth.currentUser?.toAccount()
-                    )
+                    _state.update {
+                        it.copy(firebaseConfigured = true, account = auth.currentUser?.toAccount())
+                    }
                 }
-                authListenerRegistered = true
             }
         }
     }
 
-    private fun readCurrentAccount(): AuthAccount? {
-        if (!configured) return null
-        return runCatching { FirebaseAuth.getInstance().currentUser?.toAccount() }.getOrNull()
-    }
-
-    suspend fun signInWithEmail(email: String, password: String): Result<AuthAccount> {
-        if (!configured) {
-            return Result.failure(
-                IllegalStateException(
-                    "Firebase is not configured yet. Add app/google-services.json to enable cloud accounts."
-                )
-            )
-        }
-        _state.value = _state.value.copy(isLoading = true, errorMessage = null)
-        return runCatching {
-            val result = FirebaseAuth.getInstance()
+    suspend fun signInWithEmail(email: String, password: String): Result<AuthAccount> =
+        authenticate(fallbackError = "Unable to sign in") {
+            FirebaseAuth.getInstance()
                 .signInWithEmailAndPassword(email.trim(), password)
                 .await()
-            val account = result.user?.toAccount() ?: error("Sign-in succeeded without user profile")
-            _state.value = _state.value.copy(account = account, isLoading = false, errorMessage = null)
-            account
-        }.onFailure { err ->
-            _state.value = _state.value.copy(
-                isLoading = false,
-                errorMessage = err.localizedMessage ?: "Unable to sign in"
-            )
         }
-    }
 
-    suspend fun signUpWithEmail(email: String, password: String): Result<AuthAccount> {
-        if (!configured) {
-            return Result.failure(
-                IllegalStateException(
-                    "Firebase is not configured yet. Add app/google-services.json to enable cloud accounts."
-                )
-            )
-        }
-        _state.value = _state.value.copy(isLoading = true, errorMessage = null)
-        return runCatching {
-            val result = FirebaseAuth.getInstance()
+    suspend fun signUpWithEmail(email: String, password: String): Result<AuthAccount> =
+        authenticate(fallbackError = "Unable to create account") {
+            FirebaseAuth.getInstance()
                 .createUserWithEmailAndPassword(email.trim(), password)
                 .await()
-            val account = result.user?.toAccount() ?: error("Sign-up succeeded without user profile")
-            _state.value = _state.value.copy(account = account, isLoading = false, errorMessage = null)
-            account
-        }.onFailure { err ->
-            _state.value = _state.value.copy(
-                isLoading = false,
-                errorMessage = err.localizedMessage ?: "Unable to create account"
-            )
         }
-    }
 
     fun signOut() {
         if (configured) {
             runCatching { FirebaseAuth.getInstance().signOut() }
         }
-        _state.value = _state.value.copy(account = null, errorMessage = null)
+        _state.update { it.copy(account = null, errorMessage = null) }
     }
 
     suspend fun deleteAccount(): Result<Unit> {
@@ -115,12 +74,44 @@ class AuthRepository(private val context: Context) {
         return runCatching {
             val user = FirebaseAuth.getInstance().currentUser ?: return@runCatching
             user.delete().await()
-            _state.value = _state.value.copy(account = null, errorMessage = null)
+            _state.update { it.copy(account = null, errorMessage = null) }
         }
     }
 
     fun clearError() {
-        _state.value = _state.value.copy(errorMessage = null)
+        _state.update { it.copy(errorMessage = null) }
+    }
+
+    private suspend fun authenticate(
+        fallbackError: String,
+        action: suspend () -> AuthResult
+    ): Result<AuthAccount> {
+        if (!configured) {
+            return Result.failure(
+                IllegalStateException(
+                    "Firebase is not configured yet. Add app/google-services.json to enable cloud accounts."
+                )
+            )
+        }
+        _state.update { it.copy(isLoading = true, errorMessage = null) }
+        return runCatching {
+            val result = action()
+            val account = result.user?.toAccount() ?: error("Authentication succeeded without user profile")
+            _state.update { it.copy(account = account, isLoading = false, errorMessage = null) }
+            account
+        }.onFailure { err ->
+            _state.update {
+                it.copy(
+                    isLoading = false,
+                    errorMessage = err.localizedMessage ?: fallbackError
+                )
+            }
+        }
+    }
+
+    private fun readCurrentAccount(): AuthAccount? {
+        if (!configured) return null
+        return runCatching { FirebaseAuth.getInstance().currentUser?.toAccount() }.getOrNull()
     }
 
     private fun FirebaseUser.toAccount() = AuthAccount(

@@ -25,18 +25,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.wisprflowback.app.WisprFlowApplication
-import kotlinx.coroutines.launch
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
  * Optional Firebase Authentication screen (Email/Password).
@@ -45,12 +41,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AuthScreen(
+    viewModel: AuthViewModel,
     onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val app = context.applicationContext as WisprFlowApplication
-    val authState by app.authRepository.state.collectAsState()
-    val scope = rememberCoroutineScope()
+    val authState by viewModel.state.collectAsStateWithLifecycle()
 
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -101,11 +95,18 @@ fun AuthScreen(
                         modifier = Modifier.padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text("Signed in", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(authState.account?.email ?: "Account active", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Signed in",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Text(
+                            authState.account?.email ?: "Account active",
+                            style = MaterialTheme.typography.titleMedium
+                        )
                         Spacer(modifier = Modifier.height(6.dp))
                         OutlinedButton(
-                            onClick = { app.authRepository.signOut() },
+                            onClick = viewModel::signOut,
                             shape = RoundedCornerShape(14.dp)
                         ) {
                             Text("Sign out")
@@ -123,7 +124,7 @@ fun AuthScreen(
                     value = email,
                     onValueChange = {
                         email = it
-                        app.authRepository.clearError()
+                        viewModel.clearError()
                     },
                     label = { Text("Email") },
                     singleLine = true,
@@ -135,7 +136,7 @@ fun AuthScreen(
                     value = password,
                     onValueChange = {
                         password = it
-                        app.authRepository.clearError()
+                        viewModel.clearError()
                     },
                     label = { Text("Password") },
                     singleLine = true,
@@ -150,16 +151,16 @@ fun AuthScreen(
 
                 Button(
                     onClick = {
-                        scope.launch {
-                            val result = if (isSignUp) {
-                                app.authRepository.signUpWithEmail(email, password)
-                            } else {
-                                app.authRepository.signInWithEmail(email, password)
-                            }
-                            if (result.isSuccess) onBack()
+                        if (isSignUp) {
+                            viewModel.signUp(email, password, onSuccess = onBack)
+                        } else {
+                            viewModel.signIn(email, password, onSuccess = onBack)
                         }
                     },
-                    enabled = !authState.isLoading && email.isNotBlank() && password.length >= 6 && authState.firebaseConfigured,
+                    enabled = !authState.isLoading &&
+                        email.isNotBlank() &&
+                        password.length >= 6 &&
+                        authState.firebaseConfigured,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(52.dp),

@@ -5,6 +5,7 @@ import com.wisprflowback.app.core.model.ScriptKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 enum class OverlayMode {
     IDLE,
@@ -54,8 +55,8 @@ data class OverlayUiState(
 )
 
 /**
- * Single in-process state hub connecting AccessibilityService, ForegroundService,
- * OverlayWindowManager, Quick Settings tile, and Compose dashboard.
+ * Thread-safe in-process state hub connecting AccessibilityService,
+ * ForegroundService, OverlayWindowManager, Quick Settings tile, and Compose UI.
  */
 object OverlayControllerState {
     private val _focus = MutableStateFlow(FocusSnapshot())
@@ -68,11 +69,11 @@ object OverlayControllerState {
     val serviceRunning: StateFlow<Boolean> = _serviceRunning.asStateFlow()
 
     fun updateFocus(transform: (FocusSnapshot) -> FocusSnapshot) {
-        _focus.value = transform(_focus.value)
+        _focus.update(transform)
     }
 
     fun updateOverlayUi(transform: (OverlayUiState) -> OverlayUiState) {
-        _overlayUi.value = transform(_overlayUi.value)
+        _overlayUi.update(transform)
     }
 
     fun setServiceRunning(running: Boolean) {
@@ -80,6 +81,6 @@ object OverlayControllerState {
     }
 
     fun resetOverlayInteraction() {
-        _overlayUi.value = OverlayUiState(isOfflineMode = _overlayUi.value.isOfflineMode)
+        _overlayUi.update { OverlayUiState(isOfflineMode = it.isOfflineMode) }
     }
 }

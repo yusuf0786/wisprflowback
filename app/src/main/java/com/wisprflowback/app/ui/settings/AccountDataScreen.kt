@@ -23,7 +23,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,8 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.wisprflowback.app.WisprFlowApplication
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wisprflowback.app.ui.components.SectionHeader
 import com.wisprflowback.app.ui.components.SettingsCard
 import com.wisprflowback.app.ui.components.SettingsNavRow
@@ -47,14 +45,13 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AccountDataScreen(
+    viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onOpenAuth: () -> Unit,
-    onDataWiped: () -> Unit,
-    viewModel: SettingsViewModel = viewModel()
+    onDataWiped: () -> Unit
 ) {
     val context = LocalContext.current
-    val app = context.applicationContext as WisprFlowApplication
-    val authState by app.authRepository.state.collectAsState()
+    val authState by viewModel.authState.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     var showDeleteHistoryDialog by remember { mutableStateOf(false) }

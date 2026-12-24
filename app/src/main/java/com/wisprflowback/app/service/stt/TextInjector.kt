@@ -4,6 +4,8 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -112,11 +114,15 @@ object TextInjector {
             clipboard.setPrimaryClip(ClipData.newPlainText("wispr_dictation", insertWithSpace))
             val pasted = node.performAction(AccessibilityNodeInfo.ACTION_PASTE)
             if (previousClip != null) {
-                // Restore user's clipboard after a brief delay handled by caller if desired.
+                Handler(Looper.getMainLooper()).postDelayed({
+                    runCatching { clipboard.setPrimaryClip(previousClip) }
+                }, CLIPBOARD_RESTORE_DELAY_MS)
             }
             pasted
         }.getOrDefault(false)
     }
+
+    private const val CLIPBOARD_RESTORE_DELAY_MS = 500L
 
     private fun Char.isPunctuation(): Boolean =
         this == '.' || this == ',' || this == '!' || this == '?' || this == ';' || this == ':' || this == '।'

@@ -14,7 +14,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.wisprflowback.app.MainActivity
 import com.wisprflowback.app.R
-import com.wisprflowback.app.WisprFlowApplication
+import com.wisprflowback.app.di.AppContainer
+import com.wisprflowback.app.di.appContainer
 import com.wisprflowback.app.core.model.SupportedLanguages
 import com.wisprflowback.app.core.model.UserPreferences
 import com.wisprflowback.app.core.util.Haptics
@@ -48,7 +49,7 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    private lateinit var app: WisprFlowApplication
+    private lateinit var app: AppContainer
     private lateinit var overlayWindowManager: OverlayWindowManager
     private lateinit var onlineSttEngine: SttEngine
     private lateinit var offlineSttEngine: SttEngine
@@ -58,13 +59,14 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     private var activeSttEngine: SttEngine? = null
     private var currentPrefs: UserPreferences = UserPreferences()
     private var isOnline: Boolean = true
+    private var lastNotifiedPaused: Boolean? = null
     private var statusResetJob: Job? = null
 
     private val speedCycle = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
     override fun onCreate() {
         super.onCreate()
-        app = application as WisprFlowApplication
+        app = appContainer
         createNotificationChannel()
 
         overlayWindowManager = OverlayWindowManager(this, this)
@@ -481,6 +483,8 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     }
 
     private fun updateNotification(paused: Boolean) {
+        if (lastNotifiedPaused == paused) return
+        lastNotifiedPaused = paused
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         manager.notify(NOTIFICATION_ID, buildNotification(paused))
     }

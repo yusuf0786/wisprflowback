@@ -29,30 +29,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.wisprflowback.app.WisprFlowApplication
-import com.wisprflowback.app.core.util.PermissionHelper
-import com.wisprflowback.app.core.util.ScriptLanguageDetector
-import com.wisprflowback.app.service.stt.AndroidSpeechRecognizerEngine
-import com.wisprflowback.app.service.stt.SttEvent
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wisprflowback.app.ui.components.WaveformBars
 import com.wisprflowback.app.ui.theme.CrimsonError
 import com.wisprflowback.app.ui.theme.EmeraldSuccess
 import com.wisprflowback.app.ui.theme.IndigoPrimary
-import kotlinx.coroutines.launch
 
 /**
  * First-run calibration test so users confirm mic + STT + cleanup works
@@ -61,24 +49,11 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CalibrationScreen(
+    viewModel: CalibrationViewModel,
     onBack: () -> Unit,
     onDone: () -> Unit
 ) {
-    val context = LocalContext.current
-    val app = context.applicationContext as WisprFlowApplication
-    val scope = rememberCoroutineScope()
-
-    val sttEngine = remember { AndroidSpeechRecognizerEngine(context) }
-    var listening by remember { mutableStateOf(false) }
-    var rms by remember { mutableFloatStateOf(0.2f) }
-    var partial by remember { mutableStateOf("") }
-    var finalCleaned by remember { mutableStateOf<String?>(null) }
-    var detectedScript by remember { mutableStateOf<String?>(null) }
-    var errorMessage by remember { mutableStateOf<String?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose { sttEngine.release() }
-    }
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     Scaffold(
         topBar = {
@@ -118,58 +93,21 @@ fun CalibrationScreen(
                 modifier = Modifier
                     .size(104.dp)
                     .clip(CircleShape)
-                    .background(if (listening) CrimsonError else IndigoPrimary)
-                    .clickable {
-                        if (listening) {
-                            sttEngine.stopListening()
-                            listening = false
-                        } else {
-                            if (!PermissionHelper.hasMicrophonePermission(context)) {
-                                errorMessage = "Microphone permission is required for calibration."
-                                return@clickable
-                            }
-                            errorMessage = null
-                            partial = ""
-                            finalCleaned = null
-                            detectedScript = null
-                            listening = true
-                            sttEngine.startListening(
-                                languageTag = "en-IN",
-                                preferOffline = !app.networkMonitor.refresh(),
-                                allowCodeSwitching = true
-                            ) { event ->
-                                when (event) {
-                                    is SttEvent.RmsChanged -> rms = event.normalizedLevel
-                                    is SttEvent.PartialResult -> partial = event.text
-                                    is SttEvent.FinalResult -> {
-                                        listening = false
-                                        val cleaned = app.textCleanupEngine.localCleanup(event.text)
-                                        finalCleaned = cleaned
-                                        detectedScript = ScriptLanguageDetector.detectScript(cleaned).name
-                                        scope.launch { app.settingsRepository.setCalibrationCompleted(true) }
-                                    }
-                                    is SttEvent.Error -> {
-                                        listening = false
-                                        errorMessage = event.message
-                                    }
-                                    else -> Unit
-                                }
-                            }
-                        }
-                    },
+                    .background(if (state.isListening) CrimsonError else IndigoPrimary)
+                    .clickable(onClick = viewModel::toggleListening),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = if (listening) Icons.Rounded.Stop else Icons.Rounded.Mic,
-                    contentDescription = if (listening) "Stop" else "Start test",
+                    imageVector = if (state.isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
+                    contentDescription = if (state.isListening) "Stop" else "Start test",
                     tint = Color.White,
                     modifier = Modifier.size(44.dp)
                 )
             }
 
             WaveformBars(
-                active = listening,
-                amplitude = rms,
+                active = state.isListening,
+                amplitude = state.rmsLevel,
                 color = MaterialTheme.colorScheme.primary,
                 barCount = 9,
                 maxHeight = 36.dp,
@@ -186,15 +124,15 @@ fun CalibrationScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when {
-                        finalCleaned != null -> {
+                        state.finalCleaned != null -> {
                             Icon(
                                 imageVector = Icons.Rounded.CheckCircle,
                                 contentDescription = null,
                                 tint = EmeraldSuccess
                             )
                             Text("Cleaned output", style = MaterialTheme.typography.labelMedium, color = EmeraldSuccess)
-                            Text(finalCleaned.orEmpty(), style = MaterialTheme.typography.bodyLarge)
-                            detectedScript?.let {
+                            Text(state.finalCleaned.orEmpty(), style = MaterialTheme.typography.bodyLarge)
+                            state.detectedScript?.let {
                                 Text(
                                     "Detected: $it",
                                     style = MaterialTheme.typography.labelSmall,
@@ -202,12 +140,12 @@ fun CalibrationScreen(
                                 )
                             }
                         }
-                        partial.isNotBlank() -> {
+                        state.partialTranscript.isNotBlank() -> {
                             Text("Listening…", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            Text(partial, style = MaterialTheme.typography.bodyLarge)
+                            Text(state.partialTranscript, style = MaterialTheme.typography.bodyLarge)
                         }
-                        errorMessage != null -> {
-                            Text(errorMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = CrimsonError)
+                        state.errorMessage != null -> {
+                            Text(state.errorMessage.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = CrimsonError)
                         }
                         else -> {
                             Text(
@@ -223,16 +161,13 @@ fun CalibrationScreen(
             Spacer(modifier = Modifier.weight(1f))
 
             Button(
-                onClick = {
-                    scope.launch { app.settingsRepository.setCalibrationCompleted(true) }
-                    onDone()
-                },
+                onClick = { viewModel.markCompleted(onDone) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
                 shape = RoundedCornerShape(16.dp)
             ) {
-                Text(if (finalCleaned != null) "Looks great — Continue" else "Finish later")
+                Text(if (state.finalCleaned != null) "Looks great — Continue" else "Finish later")
             }
         }
     }

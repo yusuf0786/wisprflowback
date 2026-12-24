@@ -2,8 +2,8 @@ package com.wisprflowback.app.service
 
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
-import com.wisprflowback.app.WisprFlowApplication
 import com.wisprflowback.app.core.util.PermissionHelper
+import com.wisprflowback.app.di.appContainer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,8 +22,7 @@ class WisprQuickSettingsTileService : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         scope.launch {
-            val app = application as WisprFlowApplication
-            val prefs = app.settingsRepository.preferences.first()
+            val prefs = appContainer.settingsRepository.preferences.first()
             updateTileUi(active = prefs.serviceEnabled && !prefs.servicePaused)
         }
     }
@@ -31,15 +30,14 @@ class WisprQuickSettingsTileService : TileService() {
     override fun onClick() {
         super.onClick()
         scope.launch {
-            val app = application as WisprFlowApplication
-            val prefs = app.settingsRepository.preferences.first()
+            val prefs = appContainer.settingsRepository.preferences.first()
             val perms = PermissionHelper.checkAll(this@WisprQuickSettingsTileService)
             if (!perms.allCoreGranted) {
                 updateTileUi(active = false)
                 return@launch
             }
             val nextEnabled = !(prefs.serviceEnabled && !prefs.servicePaused)
-            app.settingsRepository.setServiceEnabled(nextEnabled)
+            appContainer.settingsRepository.setServiceEnabled(nextEnabled)
             if (nextEnabled) {
                 OverlayForegroundService.start(this@WisprQuickSettingsTileService)
             } else {

@@ -22,19 +22,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
-import com.wisprflowback.app.service.tts.AndroidTtsEngine
-import com.wisprflowback.app.service.tts.VoiceInfo
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.wisprflowback.app.ui.components.SectionHeader
 import com.wisprflowback.app.ui.components.SettingsCard
 import com.wisprflowback.app.ui.components.SettingsToggleRow
@@ -42,22 +34,12 @@ import com.wisprflowback.app.ui.components.SettingsToggleRow
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VoiceSelectionScreen(
-    onBack: () -> Unit,
-    viewModel: SettingsViewModel = viewModel()
+    settingsViewModel: SettingsViewModel,
+    voiceSelectionViewModel: VoiceSelectionViewModel,
+    onBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val prefs by viewModel.preferences.collectAsState()
-    var voices by remember { mutableStateOf<List<VoiceInfo>>(emptyList()) }
-    val ttsEngine = remember { AndroidTtsEngine(context) }
-
-    DisposableEffect(Unit) {
-        ttsEngine.initialize { ready ->
-            if (ready) {
-                voices = ttsEngine.availableVoices()
-            }
-        }
-        onDispose { ttsEngine.release() }
-    }
+    val prefs by settingsViewModel.preferences.collectAsStateWithLifecycle()
+    val voices by voiceSelectionViewModel.voices.collectAsStateWithLifecycle()
 
     val englishVoices = voices.filter { it.localeTag.startsWith("en") }
     val hindiVoices = voices.filter { it.localeTag.startsWith("hi") }
@@ -92,7 +74,7 @@ fun VoiceSelectionScreen(
                         speeds.forEach { spd ->
                             FilterChip(
                                 selected = kotlin.math.abs(prefs.ttsSpeed - spd) < 0.05f,
-                                onClick = { viewModel.setTtsSpeed(spd) },
+                                onClick = { settingsViewModel.setTtsSpeed(spd) },
                                 label = { Text("${spd}x") }
                             )
                         }
@@ -108,7 +90,7 @@ fun VoiceSelectionScreen(
                         title = "Prefer cloud TTS voices",
                         subtitle = "Falls back to on-device TTS when offline or unconfigured",
                         checked = prefs.useCloudTts,
-                        onCheckedChange = viewModel::setUseCloudTts
+                        onCheckedChange = settingsViewModel::setUseCloudTts
                     )
                 }
             }
@@ -120,14 +102,14 @@ fun VoiceSelectionScreen(
                         label = "System default (English)",
                         sublabel = "Automatic best available",
                         selected = prefs.englishTtsVoiceName == null,
-                        onClick = { viewModel.setEnglishVoice(null) }
+                        onClick = { settingsViewModel.setEnglishVoice(null) }
                     )
                     englishVoices.forEach { voice ->
                         VoiceOptionRow(
                             label = voice.label,
                             sublabel = if (voice.isOfflineCapable) "On-device" else "Requires network",
                             selected = prefs.englishTtsVoiceName == voice.name,
-                            onClick = { viewModel.setEnglishVoice(voice.name) }
+                            onClick = { settingsViewModel.setEnglishVoice(voice.name) }
                         )
                     }
                 }
@@ -140,7 +122,7 @@ fun VoiceSelectionScreen(
                         label = "System default (Hindi)",
                         sublabel = "Automatic best available",
                         selected = prefs.hindiTtsVoiceName == null,
-                        onClick = { viewModel.setHindiVoice(null) }
+                        onClick = { settingsViewModel.setHindiVoice(null) }
                     )
                     if (hindiVoices.isEmpty()) {
                         Text(
@@ -155,7 +137,7 @@ fun VoiceSelectionScreen(
                                 label = voice.label,
                                 sublabel = if (voice.isOfflineCapable) "On-device" else "Requires network",
                                 selected = prefs.hindiTtsVoiceName == voice.name,
-                                onClick = { viewModel.setHindiVoice(voice.name) }
+                                onClick = { settingsViewModel.setHindiVoice(voice.name) }
                             )
                         }
                     }

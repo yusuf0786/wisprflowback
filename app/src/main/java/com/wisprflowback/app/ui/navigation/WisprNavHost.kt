@@ -2,130 +2,174 @@ package com.wisprflowback.app.ui.navigation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
-import com.wisprflowback.app.WisprFlowApplication
+import com.wisprflowback.app.LocalAppContainer
+import com.wisprflowback.app.di.viewModelFactory
 import com.wisprflowback.app.ui.auth.AuthScreen
+import com.wisprflowback.app.ui.auth.AuthViewModel
 import com.wisprflowback.app.ui.dashboard.DashboardScreen
+import com.wisprflowback.app.ui.dashboard.DashboardViewModel
 import com.wisprflowback.app.ui.history.HistoryScreen
+import com.wisprflowback.app.ui.history.HistoryViewModel
 import com.wisprflowback.app.ui.onboarding.CalibrationScreen
+import com.wisprflowback.app.ui.onboarding.CalibrationViewModel
 import com.wisprflowback.app.ui.onboarding.OnboardingScreen
 import com.wisprflowback.app.ui.settings.AccountDataScreen
 import com.wisprflowback.app.ui.settings.ExcludedAppsScreen
 import com.wisprflowback.app.ui.settings.PrivacyInfoScreen
 import com.wisprflowback.app.ui.settings.SettingsScreen
+import com.wisprflowback.app.ui.settings.SettingsViewModel
 import com.wisprflowback.app.ui.settings.VoiceSelectionScreen
+import com.wisprflowback.app.ui.settings.VoiceSelectionViewModel
 import kotlinx.coroutines.launch
 
-object Routes {
-    const val ONBOARDING = "onboarding"
-    const val CALIBRATION = "calibration"
-    const val DASHBOARD = "dashboard"
-    const val SETTINGS = "settings"
-    const val EXCLUDED_APPS = "excluded_apps"
-    const val VOICES = "voices"
-    const val ACCOUNT_DATA = "account_data"
-    const val PRIVACY_INFO = "privacy_info"
-    const val AUTH = "auth"
-    const val HISTORY = "history"
+sealed class Route(val path: String) {
+    data object Onboarding : Route("onboarding")
+    data object Calibration : Route("calibration")
+    data object Dashboard : Route("dashboard")
+    data object Settings : Route("settings")
+    data object ExcludedApps : Route("excluded_apps")
+    data object Voices : Route("voices")
+    data object AccountData : Route("account_data")
+    data object PrivacyInfo : Route("privacy_info")
+    data object Auth : Route("auth")
+    data object History : Route("history")
 }
 
 @Composable
 fun WisprNavHost(onboardingCompleted: Boolean) {
     val navController = rememberNavController()
-    val context = LocalContext.current
-    val app = context.applicationContext as WisprFlowApplication
+    val container = LocalAppContainer.current
     val scope = rememberCoroutineScope()
 
-    val startDestination = if (onboardingCompleted) Routes.DASHBOARD else Routes.ONBOARDING
+    val startDestination = if (onboardingCompleted) Route.Dashboard.path else Route.Onboarding.path
 
     NavHost(
         navController = navController,
         startDestination = startDestination
     ) {
-        composable(Routes.ONBOARDING) {
+        composable(Route.Onboarding.path) {
             OnboardingScreen(
                 onFinished = { goToCalibration ->
-                    scope.launch { app.settingsRepository.setOnboardingCompleted(true) }
-                    if (goToCalibration) {
-                        navController.navigate(Routes.CALIBRATION) {
-                            popUpTo(Routes.ONBOARDING) { inclusive = true }
-                        }
-                    } else {
-                        navController.navigate(Routes.DASHBOARD) {
-                            popUpTo(Routes.ONBOARDING) { inclusive = true }
-                        }
+                    scope.launch { container.settingsRepository.setOnboardingCompleted(true) }
+                    val target = if (goToCalibration) Route.Calibration.path else Route.Dashboard.path
+                    navController.navigate(target) {
+                        popUpTo(Route.Onboarding.path) { inclusive = true }
                     }
                 }
             )
         }
 
-        composable(Routes.CALIBRATION) {
+        composable(Route.Calibration.path) {
+            val vm: CalibrationViewModel = viewModel(
+                factory = viewModelFactory { CalibrationViewModel(container) }
+            )
             CalibrationScreen(
+                viewModel = vm,
                 onBack = { navController.popBackStack() },
                 onDone = {
-                    navController.navigate(Routes.DASHBOARD) {
+                    navController.navigate(Route.Dashboard.path) {
                         popUpTo(0) { inclusive = true }
                     }
                 }
             )
         }
 
-        composable(Routes.DASHBOARD) {
+        composable(Route.Dashboard.path) {
+            val vm: DashboardViewModel = viewModel(
+                factory = viewModelFactory { DashboardViewModel(container) }
+            )
             DashboardScreen(
-                onOpenSettings = { navController.navigate(Routes.SETTINGS) },
-                onOpenHistory = { navController.navigate(Routes.HISTORY) },
-                onOpenExcludedApps = { navController.navigate(Routes.EXCLUDED_APPS) },
-                onOpenCalibration = { navController.navigate(Routes.CALIBRATION) }
+                viewModel = vm,
+                onOpenSettings = { navController.navigate(Route.Settings.path) },
+                onOpenHistory = { navController.navigate(Route.History.path) },
+                onOpenExcludedApps = { navController.navigate(Route.ExcludedApps.path) },
+                onOpenCalibration = { navController.navigate(Route.Calibration.path) }
             )
         }
 
-        composable(Routes.SETTINGS) {
+        composable(Route.Settings.path) {
+            val vm: SettingsViewModel = viewModel(
+                factory = viewModelFactory { SettingsViewModel(container) }
+            )
             SettingsScreen(
+                viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onOpenExcludedApps = { navController.navigate(Routes.EXCLUDED_APPS) },
-                onOpenVoices = { navController.navigate(Routes.VOICES) },
-                onOpenAccountData = { navController.navigate(Routes.ACCOUNT_DATA) },
-                onOpenPrivacyInfo = { navController.navigate(Routes.PRIVACY_INFO) },
-                onOpenAuth = { navController.navigate(Routes.AUTH) }
+                onOpenExcludedApps = { navController.navigate(Route.ExcludedApps.path) },
+                onOpenVoices = { navController.navigate(Route.Voices.path) },
+                onOpenAccountData = { navController.navigate(Route.AccountData.path) },
+                onOpenPrivacyInfo = { navController.navigate(Route.PrivacyInfo.path) }
             )
         }
 
-        composable(Routes.EXCLUDED_APPS) {
-            ExcludedAppsScreen(onBack = { navController.popBackStack() })
+        composable(Route.ExcludedApps.path) {
+            val vm: SettingsViewModel = viewModel(
+                factory = viewModelFactory { SettingsViewModel(container) }
+            )
+            ExcludedAppsScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
 
-        composable(Routes.VOICES) {
-            VoiceSelectionScreen(onBack = { navController.popBackStack() })
+        composable(Route.Voices.path) {
+            val settingsVm: SettingsViewModel = viewModel(
+                factory = viewModelFactory { SettingsViewModel(container) }
+            )
+            val voicesVm: VoiceSelectionViewModel = viewModel(
+                factory = viewModelFactory { VoiceSelectionViewModel(container.context) }
+            )
+            VoiceSelectionScreen(
+                settingsViewModel = settingsVm,
+                voiceSelectionViewModel = voicesVm,
+                onBack = { navController.popBackStack() }
+            )
         }
 
-        composable(Routes.ACCOUNT_DATA) {
+        composable(Route.AccountData.path) {
+            val vm: SettingsViewModel = viewModel(
+                factory = viewModelFactory { SettingsViewModel(container) }
+            )
             AccountDataScreen(
+                viewModel = vm,
                 onBack = { navController.popBackStack() },
-                onOpenAuth = { navController.navigate(Routes.AUTH) },
+                onOpenAuth = { navController.navigate(Route.Auth.path) },
                 onDataWiped = {
-                    navController.navigate(Routes.ONBOARDING) {
+                    navController.navigate(Route.Onboarding.path) {
                         popUpTo(0) { inclusive = true }
                     }
                 }
             )
         }
 
-        composable(Routes.PRIVACY_INFO) {
+        composable(Route.PrivacyInfo.path) {
             PrivacyInfoScreen(
                 onBack = { navController.popBackStack() },
-                onRevisitOnboarding = { navController.navigate(Routes.ONBOARDING) }
+                onRevisitOnboarding = { navController.navigate(Route.Onboarding.path) }
             )
         }
 
-        composable(Routes.AUTH) {
-            AuthScreen(onBack = { navController.popBackStack() })
+        composable(Route.Auth.path) {
+            val vm: AuthViewModel = viewModel(
+                factory = viewModelFactory { AuthViewModel(container.authRepository) }
+            )
+            AuthScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
 
-        composable(Routes.HISTORY) {
-            HistoryScreen(onBack = { navController.popBackStack() })
+        composable(Route.History.path) {
+            val vm: HistoryViewModel = viewModel(
+                factory = viewModelFactory { HistoryViewModel(container) }
+            )
+            HistoryScreen(
+                viewModel = vm,
+                onBack = { navController.popBackStack() }
+            )
         }
     }
 }

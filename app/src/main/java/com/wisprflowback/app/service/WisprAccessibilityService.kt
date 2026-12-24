@@ -6,12 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Rect
-import android.os.Build
 import android.os.PowerManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
-import com.wisprflowback.app.WisprFlowApplication
+import androidx.core.content.ContextCompat
+import com.wisprflowback.app.di.appContainer
 import com.wisprflowback.app.service.stt.TextInjector
 import com.wisprflowback.app.service.tts.ScreenTextExtractor
 import kotlinx.coroutines.CoroutineScope
@@ -78,16 +78,15 @@ class WisprAccessibilityService : AccessibilityService() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(screenStateReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            screenStateReceiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
 
-        val app = application as WisprFlowApplication
         scope.launch {
-            app.settingsRepository.preferences.collectLatest { prefs ->
+            appContainer.settingsRepository.preferences.collectLatest { prefs ->
                 excludedPackages = prefs.excludedPackages
                 evaluateCurrentState()
             }

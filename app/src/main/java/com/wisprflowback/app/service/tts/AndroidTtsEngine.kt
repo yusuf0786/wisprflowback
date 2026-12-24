@@ -7,6 +7,8 @@ import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
+import android.util.Log
+import com.wisprflowback.app.BuildConfig
 import com.wisprflowback.app.core.model.SpeechSegment
 import com.wisprflowback.app.service.TtsPlaybackSnapshot
 import java.util.Locale
@@ -53,6 +55,9 @@ class AndroidTtsEngine(
             tts = TextToSpeech(appContext) { status ->
                 mainHandler.post {
                     isReady = (status == TextToSpeech.SUCCESS)
+                    if (BuildConfig.DEBUG) {
+                        Log.d(TAG, "TextToSpeech onInit status=$status ready=$isReady")
+                    }
                     if (isReady) {
                         tts?.setOnUtteranceProgressListener(progressListener)
                     }
@@ -199,6 +204,9 @@ class AndroidTtsEngine(
         val result = runCatching {
             engine.speak(segment.text, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "speak() utteranceId=$utteranceId locale=${segment.localeTag} result=$result len=${segment.text.length}")
+        }
 
         if (result == TextToSpeech.ERROR) {
             onError?.invoke("Failed to read segment aloud.")
@@ -221,15 +229,20 @@ class AndroidTtsEngine(
             }
         }
 
-        val locale = Locale.forLanguageTag(segment.localeTag)
-        val availability = runCatching { engine.isLanguageAvailable(locale) }.getOrDefault(TextToSpeech.LANG_MISSING_DATA)
-        if (availability >= TextToSpeech.LANG_AVAILABLE) {
-            runCatching { engine.language = locale }
-        } else if (segment.localeTag.startsWith("hi")) {
-            // Fall back to Indian English if Hindi voice data isn't downloaded yet.
-            runCatching { engine.language = Locale.forLanguageTag("en-IN") }
-        } else {
-            runCatching { engine.language = Locale.US }
+        val preferredCandidates = buildList {
+            add(Locale.forLanguageTag(segment.localeTag))
+            if (segment.localeTag.startsWith("hi")) add(Locale.forLanguageTag("en-IN"))
+            add(Locale.US)
+            add(Locale.getDefault())
+        }
+        val supported = preferredCandidates.firstOrNull { candidate ->
+            runCatching { engine.isLanguageAvailable(candidate) }
+                .getOrDefault(TextToSpeech.LANG_MISSING_DATA) >= TextToSpeech.LANG_AVAILABLE
+        }
+        if (supported != null) {
+            runCatching { engine.language = supported }
+        } else if (BuildConfig.DEBUG) {
+            Log.d(TAG, "No supported TTS locale found among $preferredCandidates")
         }
     }
 
@@ -270,11 +283,28 @@ class AndroidTtsEngine(
 
         @Deprecated("Deprecated in Java")
         override fun onError(utteranceId: String?) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "TTS onError utteranceId=$utteranceId")
+            }
             mainHandler.post {
                 if (!isPlaying) return@post
                 onError?.invoke("TTS playback error")
             }
         }
+
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            if (BuildConfig.DEBUG) {
+                Log.d(TAG, "TTS onError utteranceId=$utteranceId errorCode=$errorCode")
+            }
+            mainHandler.post {
+                if (!isPlaying) return@post
+                onError?.invoke("TTS playback error ($errorCode)")
+            }
+        }
+    }
+
+    companion object {
+        private const val TAG = "TTS_DEBUG"
     }
 
     private fun Voice.toVoiceInfo(): VoiceInfo {

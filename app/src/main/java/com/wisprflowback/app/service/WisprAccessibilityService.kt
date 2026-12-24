@@ -7,10 +7,12 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Rect
 import android.os.PowerManager
+import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
+import com.wisprflowback.app.BuildConfig
 import com.wisprflowback.app.di.appContainer
 import com.wisprflowback.app.service.stt.TextInjector
 import com.wisprflowback.app.service.tts.ReadScope
@@ -99,11 +101,17 @@ class WisprAccessibilityService : AccessibilityService() {
                 isScreenInteractive = isScreenInteractive
             )
         }
+        if (BuildConfig.DEBUG) {
+            Log.d(TAG, "onServiceConnected interactive=$isScreenInteractive")
+        }
         evaluateCurrentState()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!isScreenInteractive || event == null) return
+        if (BuildConfig.DEBUG && event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            Log.d(TAG, "onAccessibilityEvent type=${event.eventType} pkg=${event.packageName}")
+        }
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED,
@@ -235,12 +243,25 @@ class WisprAccessibilityService : AccessibilityService() {
 
     fun extractForegroundScreenText(scope: ReadScope = ReadScope.VISIBLE_ONLY): String {
         val interactiveWindows = runCatching { windows.orEmpty() }.getOrDefault(emptyList())
-        val appWindow = interactiveWindows.firstOrNull {
-            it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isActive || it.isFocused)
-        } ?: interactiveWindows.firstOrNull {
-            it.type == AccessibilityWindowInfo.TYPE_APPLICATION
+        val appWindowRoot = interactiveWindows
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            .sortedByDescending { if (it.isActive || it.isFocused) 1 else 0 }
+            .mapNotNull { runCatching { it.root }.getOrNull() }
+            .firstOrNull { rootNode ->
+                rootNode.packageName?.toString() != packageName && rootNode.childCount > 0
+            }
+
+        val activeRoot = runCatching { rootInActiveWindow }.getOrNull()
+            ?.takeIf { it.packageName?.toString() != packageName }
+
+        val root = (appWindowRoot ?: activeRoot)?.also { runCatching { it.refresh() } }
+        if (BuildConfig.DEBUG) {
+            Log.d(
+                "TTS_DEBUG",
+                "extractForegroundScreenText scope=$scope rootPkg=${root?.packageName} " +
+                    "childCount=${root?.childCount} windows=${interactiveWindows.size}"
+            )
         }
-        val root = appWindow?.root ?: runCatching { rootInActiveWindow }.getOrNull()
         val dm = resources.displayMetrics
         val keyboardTopPx = OverlayControllerState.focus.value.keyboardTopPx
         return ScreenTextExtractor.extractReadableText(
@@ -267,6 +288,8 @@ class WisprAccessibilityService : AccessibilityService() {
     }
 
     companion object {
+        private const val TAG = "A11Y_DEBUG"
+
         @Volatile
         var instance: WisprAccessibilityService? = null
             private set

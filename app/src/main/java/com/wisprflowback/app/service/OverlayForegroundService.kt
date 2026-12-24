@@ -63,6 +63,7 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     private var isOnline: Boolean = true
     private var lastNotifiedPaused: Boolean? = null
     private var statusResetJob: Job? = null
+    private var startDictationJob: Job? = null
 
     private val speedCycle = listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
 
@@ -108,6 +109,7 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
 
     override fun onDestroy() {
         statusResetJob?.cancel()
+        startDictationJob?.cancel()
         activeSttEngine?.cancel()
         onlineSttEngine.release()
         offlineSttEngine.release()
@@ -223,6 +225,11 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
     }
 
     override fun onStartDictation() {
+        // Cancel any previous pending dictation startup or active recognizer to avoid ERROR_RECOGNIZER_BUSY.
+        startDictationJob?.cancel()
+        activeSttEngine?.cancel()
+        activeSttEngine = null
+
         val prefsSnapshot = currentPrefs
         val useOffline = prefsSnapshot.offlineModeOnly || !isOnline
         val engine = if (useOffline) offlineSttEngine else onlineSttEngine
@@ -240,7 +247,7 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
 
         // Run permission/availability binder checks off the main thread so the
         // tap-to-listening animation renders unimpeded.
-        scope.launch {
+        startDictationJob = scope.launch {
             val (hasMic, isAvailable) = withContext(Dispatchers.Default) {
                 PermissionHelper.hasMicrophonePermission(this@OverlayForegroundService) to
                     engine.isAvailable()
@@ -280,6 +287,7 @@ class OverlayForegroundService : Service(), OverlayWindowManager.Callbacks {
 
     override fun onCancelDictation() {
         Haptics.cancel(this, currentPrefs.hapticsEnabled)
+        startDictationJob?.cancel()
         activeSttEngine?.cancel()
         activeSttEngine = null
         OverlayControllerState.updateOverlayUi {
